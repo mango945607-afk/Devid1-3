@@ -1,0 +1,95 @@
+
+name: Max Hub Prata
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PACOTE: com.maxhub.prata
+
+jobs:
+  montar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Baixar repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Abrir e verificar ZIP
+        run: |
+          test -f MaxHub-source.zip
+          unzip -q -o MaxHub-source.zip -d projeto
+          test -f projeto/package.json
+          test -f projeto/capacitor.config.ts
+          test -f projeto/scripts/prepare-android.mjs
+          test -f projeto/scripts/build-android.sh
+
+      - name: Ajustar nome do pacote
+        working-directory: projeto
+        run: |
+          sed -i "s/com\.maxhub\.app/$PACOTE/g" capacitor.config.ts scripts/prepare-android.mjs
+          sed -i "s#com/maxhub/app#${PACOTE//.//}#g" scripts/prepare-android.mjs
+
+      - name: Preparar chave de assinatura
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair \
+              -keystore ~/.android/debug.keystore \
+              -storepass android \
+              -keypass android \
+              -alias androiddebugkey \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 10000 \
+              -dname "CN=Max Hub"
+          fi
+
+      - name: Instalar dependências
+        working-directory: projeto
+        run: npm ci
+
+      - name: Construir projeto
+        working-directory: projeto
+        run: npm run build
+
+      - name: Preparar Android
+        working-directory: projeto
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+          node scripts/prepare-android.mjs
+          npx cap sync android
+
+      - name: Gerar APK
+        working-directory: projeto
+        run: |
+          cd android
+          bash ../scripts/build-android.sh
+          APK=$(find app/build/outputs/apk -type f -name '*.apk' | head -n 1)
+          test -n "$APK"
+          cp "$APK" "$GITHUB_WORKSPACE/MaxHub-Prata.apk"
+
+      - name: Disponibilizar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: MaxHub-Prata
+          path: MaxHub-Prata.apk
+          if-no-files-found: error
